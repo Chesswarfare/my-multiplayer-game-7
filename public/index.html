@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multiplayer Game</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .container { text-align: center; max-width: 500px; padding: 20px; }
+    h1 { margin-bottom: 20px; color: #e94560; }
+    .btn {
+      padding: 12px 30px;
+      font-size: 18px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      margin: 8px;
+      font-weight: bold;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+    .btn:active { transform: scale(0.95); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-create { background: #e94560; color: white; }
+    .btn-join { background: #0f3460; color: white; }
+    .btn-move { background: #533483; color: white; font-size: 24px; padding: 15px 25px; }
+    input {
+      padding: 12px;
+      font-size: 18px;
+      border-radius: 8px;
+      border: 2px solid #0f3460;
+      text-align: center;
+      width: 150px;
+      text-transform: uppercase;
+      background: #16213e;
+      color: #eee;
+    }
+    .room-code {
+      font-size: 48px;
+      font-weight: bold;
+      color: #e94560;
+      letter-spacing: 10px;
+      margin: 20px 0;
+    }
+    .status { margin: 20px 0; font-size: 18px; color: #aaa; }
+    .game-area { margin-top: 30px; }
+    .log {
+      text-align: left;
+      background: #16213e;
+      padding: 15px;
+      border-radius: 8px;
+      margin-top: 20px;
+      max-height: 250px;
+      overflow-y: auto;
+    }
+    .log p { margin: 5px 0; font-size: 14px; }
+    .hidden { display: none; }
+    .player-badge {
+      display: inline-block;
+      background: #533483;
+      padding: 5px 15px;
+      border-radius: 20px;
+      font-size: 14px;
+      margin-bottom: 15px;
+    }
+    .connection-status {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      margin-bottom: 20px;
+      font-weight: bold;
+    }
+    .status-connecting { background: #533483; color: #ccc; }
+    .status-connected { background: #1b5e20; color: #a5d6a7; }
+    .status-disconnected { background: #b71c1c; color: #ef9a9a; }
+    .help-text {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 15px;
+      margin-top: 20px;
+      font-size: 13px;
+      color: #aaa;
+      text-align: left;
+      line-height: 1.6;
+    }
+    .help-text code {
+      background: #0f3460;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #e94560;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎮 Multiplayer Demo</h1>
+
+    <!-- CONNECTION STATUS -->
+    <div class="connection-status status-connecting" id="connStatus">⏳ Connecting...</div>
+
+    <!-- LOBBY SCREEN -->
+    <div id="lobby">
+      <p class="status">Create a room and share the code with your friend,<br>or join their room with a code.</p>
+      <div>
+        <button class="btn btn-create" id="btnCreate" onclick="createRoom()" disabled>Create Room</button>
+      </div>
+      <div style="margin-top: 20px;">
+        <input type="text" id="codeInput" placeholder="CODE" maxlength="4" disabled>
+        <button class="btn btn-join" id="btnJoin" onclick="joinRoom()" disabled>Join Room</button>
+      </div>
+
+      <!-- Help text shown when not connected -->
+      <div class="help-text" id="helpText">
+        <strong>Not connecting?</strong> Make sure you:<br>
+        1. Open <strong>Terminal</strong> on your Mac<br>
+        2. <code>cd</code> into your project folder<br>
+        3. Run <code>npm install</code> (first time only)<br>
+        4. Run <code>node server.js</code><br>
+        5. Then open <code>http://localhost:3000</code> in your browser<br><br>
+        ⚠️ Opening the HTML file directly won't work — you must access it through the server URL.
+      </div>
+    </div>
+
+    <!-- WAITING SCREEN -->
+    <div id="waiting" class="hidden">
+      <p class="status">Share this room code with your friend:</p>
+      <div class="room-code" id="displayCode"></div>
+      <p class="status">Waiting for Player 2 to join...</p>
+    </div>
+
+    <!-- GAME SCREEN -->
+    <div id="game" class="hidden">
+      <div class="player-badge" id="playerBadge"></div>
+      <p class="status" id="gameStatus">Pick your move!</p>
+      <div class="game-area">
+        <button class="btn btn-move" onclick="sendMove('rock')">🪨</button>
+        <button class="btn btn-move" onclick="sendMove('paper')">📄</button>
+        <button class="btn btn-move" onclick="sendMove('scissors')">✂️</button>
+      </div>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+
+  <script>
+    // ============================================
+    // CONNECTION STATE
+    // ============================================
+    let ws = null;
+    let myPlayerNumber = null;
+    let connected = false;
+
+    function updateConnectionStatus(state, message) {
+      const el = document.getElementById('connStatus');
+      el.className = 'connection-status';
+      if (state === 'connecting') {
+        el.classList.add('status-connecting');
+        el.textContent = '⏳ ' + message;
+      } else if (state === 'connected') {
+        el.classList.add('status-connected');
+        el.textContent = '✅ ' + message;
+      } else {
+        el.classList.add('status-disconnected');
+        el.textContent = '❌ ' + message;
+      }
+    }
+
+    function setButtonsEnabled(enabled) {
+      document.getElementById('btnCreate').disabled = !enabled;
+      document.getElementById('btnJoin').disabled = !enabled;
+      document.getElementById('codeInput').disabled = !enabled;
+    }
+
+    // ============================================
+    // CONNECT TO THE WEBSOCKET SERVER
+    // ============================================
+    function connectToServer() {
+      // Check if opened as a file instead of through the server
+      if (location.protocol === 'file:') {
+        updateConnectionStatus('disconnected', 'Cannot connect — open via http://localhost:3000');
+        document.getElementById('helpText').style.display = 'block';
+        return;
+      }
+
+      updateConnectionStatus('connecting', 'Connecting to server...');
+
+      try {
+        const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${location.host}`);
+      } catch (err) {
+        updateConnectionStatus('disconnected', 'Failed to create connection');
+        return;
+      }
+
+      ws.onopen = () => {
+        connected = true;
+        updateConnectionStatus('connected', 'Connected to server');
+        setButtonsEnabled(true);
+        document.getElementById('helpText').style.display = 'none';
+        console.log('WebSocket connected');
+      };
+
+      ws.onmessage = (event) => {
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          console.error('Bad message from server:', event.data);
+          return;
+        }
+
+        console.log('Received:', msg);
+
+        switch (msg.type) {
+          case 'room_created':
+            document.getElementById('displayCode').textContent = msg.roomCode;
+            myPlayerNumber = msg.playerNumber;
+            showScreen('waiting');
+            break;
+
+          case 'room_joined':
+            myPlayerNumber = msg.playerNumber;
+            break;
+
+          case 'game_start':
+            document.getElementById('playerBadge').textContent = 'You are Player ' + myPlayerNumber;
+            document.getElementById('gameStatus').textContent = 'Pick your move!';
+            showScreen('game');
+            addLog('🟢 Both players connected! Game started.');
+            break;
+
+          case 'game_move':
+            addLog('🔵 Player ' + msg.playerNumber + ' chose: ' + msg.move);
+            break;
+
+          case 'player_disconnected':
+            addLog('🔴 Other player disconnected!');
+            document.getElementById('gameStatus').textContent = 'Opponent disconnected';
+            break;
+
+          case 'error':
+            alert(msg.message);
+            break;
+        }
+      };
+
+      ws.onerror = (err) => {
+        console.error('WebSocket error:', err);
+        updateConnectionStatus('disconnected', 'Connection error — is the server running?');
+        document.getElementById('helpText').style.display = 'block';
+      };
+
+      ws.onclose = () => {
+        connected = false;
+        setButtonsEnabled(false);
+        updateConnectionStatus('disconnected', 'Disconnected from server');
+        document.getElementById('helpText').style.display = 'block';
+
+        // Try to reconnect after 3 seconds
+        setTimeout(() => {
+          if (!connected) {
+            console.log('Attempting to reconnect...');
+            connectToServer();
+          }
+        }, 3000);
+      };
+    }
+
+    // Start connection
+    connectToServer();
+
+    // ============================================
+    // BUTTON HANDLERS
+    // ============================================
+    function createRoom() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        alert('Not connected to server. Make sure the server is running.');
+        return;
+      }
+      ws.send(JSON.stringify({ type: 'create_room' }));
+    }
+
+    function joinRoom() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        alert('Not connected to server. Make sure the server is running.');
+        return;
+      }
+      const code = document.getElementById('codeInput').value.trim();
+      if (code.length !== 4) {
+        alert('Enter a 4-letter room code');
+        return;
+      }
+      ws.send(JSON.stringify({ type: 'join_room', roomCode: code }));
+    }
+
+    function sendMove(move) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        alert('Not connected to server.');
+        return;
+      }
+      ws.send(JSON.stringify({
+        type: 'game_move',
+        move: move
+      }));
+      addLog('🟢 You chose: ' + move);
+    }
+
+    // ============================================
+    // UI HELPERS
+    // ============================================
+    function showScreen(name) {
+      document.getElementById('lobby').classList.add('hidden');
+      document.getElementById('waiting').classList.add('hidden');
+      document.getElementById('game').classList.add('hidden');
+      document.getElementById(name).classList.remove('hidden');
+    }
+
+    function addLog(text) {
+      const log = document.getElementById('log');
+      const p = document.createElement('p');
+      p.textContent = text;
+      log.appendChild(p);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    document.getElementById('codeInput').addEventListener('keyup', (e) => {
+      if (e.key === 'Enter') joinRoom();
+    });
+  </script>
+</body>
+</html>
